@@ -7,6 +7,12 @@ const jwt = require('jsonwebtoken')
 const { default: mongoose } = require("mongoose")
 
 
+const getCookieOptions = () => ({
+  httpOnly : true,
+  secure : process.env.NODE_ENV === "production",
+  sameSite : process.env.NODE_ENV === "production" ? "none" : "lax",
+})
+
 const generateAccessAndRefreshTokens = async(userId) => {
   try{
     const user = await User.findById(userId)
@@ -31,13 +37,13 @@ const generateAccessAndRefreshTokens = async(userId) => {
 
 const registerUser = asyncHandler( async(req,res)=>{
     
-    const{ fullName , email , username , password  } = req.body
+    const{ fullName , email , username , password  } = req.body || {}
     
   //  if(fullName===""){
   //    throw new ApiError(400,"Enter the FullName")
   //  }
 
-  if([fullName,username,email,password].some((field)=>(field?.trim() ===""))){
+  if([fullName,username,email,password].some((field)=> !field || field.trim() ==="")){
        throw new ApiError(400,"Enter all required Data")
   }
   // email validation
@@ -75,10 +81,11 @@ if(!avatarurl) throw new ApiError(500,"Internal server Error in uploaing avatar"
     } 
   
  const userCreated = await User.create({fullName,username  ,email,avatar : avatarurl.url,coverImage : coverurl?.url || "",password})
- if(!userCreated) throw new ApiError(500,"Internal server Error ")
+ const createdUser = await User.findById(userCreated?._id)
+ if(!createdUser) throw new ApiError(500,"Internal server Error ")
   
     return res.status(201).json(
-        new ApiResponse(200,userCreated,"User Registered Successfully")
+        new ApiResponse(201,createdUser,"User Registered Successfully")
     )
    
 }) 
@@ -109,10 +116,7 @@ const loginUser = asyncHandler( async(req,res)=>{
  
         const loggedInUser = await User.findById(user._id)
         
-        const options = {
-          httpOnly : true,
-          secure : true
-        }
+        const options = getCookieOptions()
           return res.status(200).cookie("AccessToken",AccessToken,options).cookie("RefreshToken",RefreshToken,options).json(
             new ApiResponse(200,{user : loggedInUser,AccessToken,RefreshToken},"User Logged IN successfully")
           )  
@@ -128,10 +132,7 @@ const loginUser = asyncHandler( async(req,res)=>{
         )
       
   
-     const options = {
-          httpOnly : true,
-          secure : true
-        }
+     const options = getCookieOptions()
 
         return res.status(200).clearCookie("AccessToken",options).clearCookie("RefreshToken",options).json(new ApiResponse(200,{},"User Logged out successfully"))
           })
@@ -155,10 +156,7 @@ try{
       throw new ApiError(401,"Refresh token expired or used")
     }
 
-    const options = {
-      httpOnly : true,
-      secure : true
-    }
+    const options = getCookieOptions()
 
   const {AccessToken,RefreshToken} = await generateAccessAndRefreshTokens(user?._id)
    
@@ -276,7 +274,7 @@ const getUserChannelProfile = asyncHandler(async(req,res)=>{
     },
     {
         $lookup : {
-          from : "Subscriptions",
+          from : "subscriptions",
           localField : "_id",
           foreignField : "channel",
           as : "Subscribers"
@@ -284,9 +282,9 @@ const getUserChannelProfile = asyncHandler(async(req,res)=>{
     },
     {  
          $lookup : {
-          from : "Subscriptions",
+          from : "subscriptions",
           localField : "_id",
-          foreignField : "subscribes",
+          foreignField : "subscriber",
           as : "Subscribed"
          }
     },
@@ -294,13 +292,15 @@ const getUserChannelProfile = asyncHandler(async(req,res)=>{
        $addFields : {
         subscribersCount : { $size : "$Subscribers" },
         subscribedCount : {$size : "$Subscribed"},
-        isSubscribed : {
-          $cond : {
-                   if : {$in : [req.user?._id,"$Subscribers.subscriber"]},
-                   then : true,
-                   else : false
-          }
-        }
+        isSubscribed : req.user?._id
+          ? {
+              $cond : {
+                if : {$in : [new mongoose.Types.ObjectId(req.user._id),"$Subscribers.subscriber"]},
+                then : true,
+                else : false
+              }
+            }
+          : false
        }
     },
     {

@@ -10,16 +10,32 @@ const User = require("../models/user.model")
 const toggleSubscription = asyncHandler(async(req,res)=>{
     const{channelId} = req.params
     const subscriberId = req.user._id
-    
+
+    if (!mongoose.Types.ObjectId.isValid(channelId)) {
+        throw new ApiError(400, "Invalid channel ID")
+    }
+
     const channel = await User.findById(channelId)
     if(!channel) throw new ApiError(404,"No channel found")
 
-   let subscriptions = await Subscriptions.findOne({$and : [{channel : channelId},{subscriber : subscriberId}]}) 
+    const existingSubscription = await Subscriptions.findOne({
+        channel : channelId,
+        subscriber : subscriberId
+    })
 
-   if(subscriptions) await Subscriptions.findByIdAndDelete(subscriptions._id)
-    else subscriptions = await Subscriptions.create({channel : channelId,subscriber: subscriberId})
+    let isSubscribed = false
+    if (existingSubscription) {
+        await Subscriptions.findByIdAndDelete(existingSubscription._id)
+    } else {
+        await Subscriptions.create({ channel : channelId, subscriber : subscriberId })
+        isSubscribed = true
+    }
 
-      return res.status(200).json(new ApiResponse(200,{},"Subscription toggle successfully"))
+    const subscribersCount = await Subscriptions.countDocuments({ channel : channelId })
+
+    return res.status(200).json(
+        new ApiResponse(200, { isSubscribed, subscribersCount }, "Subscription toggle successfully")
+    )
 }) 
 
 /************************** Get-channel-Subscriber ************************************/

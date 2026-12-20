@@ -6,11 +6,13 @@ const app = require('./App')
 
 const dns = require("dns");
 
-dns.setServers(["8.8.8.8"]);
+dns.setServers(["8.8.8.8", "1.1.1.1"]);
+
+const port = process.env.PORT || 3000
 
 connectDB().then(()=>{
-       app.listen(process.env.PORT || 3000,()=>{
-      console.log(`The server is working on ${process.env.PORT || 8000}`)
+       app.listen(port,()=>{
+      console.log(`The server is working on ${port}`)
        })
 }).catch((e)=> { 
     console.log("Database connection Failed",e)

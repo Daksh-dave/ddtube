@@ -3,7 +3,10 @@ const {DB_NAME} = require('../constants')
 
 const connectDB = async () => {
     try{
-        const connectionInstance = await mongoose.connect(`${process.env.MONGODB_URL}/${DB_NAME}`)
+        const connectionInstance = await mongoose.connect(`${process.env.MONGODB_URL}/${DB_NAME}`, {
+            connectTimeoutMS : 6000,
+            serverSelectionTimeoutMS : 15000
+        })
        /* console.log(connectionInstance);*/
         console.log(`\n Mongoose is successfully Connected !! DB HOST : ${connectionInstance.connection.host} `)
     }

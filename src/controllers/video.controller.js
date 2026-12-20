@@ -5,8 +5,19 @@ const asyncHandler =  require("../utils/asyncHandler")
 const uploadOnCloudinary = require("../utils/cloudinary")
 const ApiError = require("../utils/ApiError")
 const ApiResponse = require("../utils/ApiResponse")
-const { resource } = require("../App")
+const jwt = require("jsonwebtoken")
 const cloudinary = require("cloudinary")
+
+const getOptionalUserId = (req) => {
+    try {
+        const token = req.cookies?.AccessToken || req.header("Authorization")?.replace("Bearer ", "")
+        if (!token) return null
+        const decoded = jwt.verify(token, process.env.ACCESS_TOKEN_SECRECT)
+        return decoded?._id || null
+    } catch {
+        return null
+    }
+}
 
 
 
@@ -40,6 +51,28 @@ const getAllVideos =  asyncHandler(async(req,res)=>{
     const videos = Video.aggregate([
         {
             $match : match
+        },
+        {
+            $lookup : {
+                from : "users",
+                localField : "owner",
+                foreignField : "_id",
+                as : "owner",
+                pipeline : [
+                    {
+                        $project : {
+                            fullName : 1,
+                            username : 1,
+                            avatar : 1
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            $addFields : {
+                owner : { $first : "$owner" }
+            }
         },
         {
             $sort : { [sortBy] : Number(sortType) || -1 }
@@ -87,12 +120,89 @@ return res.status(201).json(new ApiResponse(201,video,"New Video created success
 
  const getVideoById = asyncHandler(async(req,res)=>{
 
-    const { videoId } = req.params 
-    
-    const video = await Video.findById(videoId)
-    if(!video) throw new ApiError(404,"Video not found")
-     
-        return res.status(200).json(new ApiResponse(200,video,"Video fetched successfully"))
+    const { videoId } = req.params
+    if (!mongoose.Types.ObjectId.isValid(videoId)) {
+        throw new ApiError(400, "Invalid video ID")
+    }
+
+    const viewerId = getOptionalUserId(req)
+    const viewerObjectId = viewerId && mongoose.Types.ObjectId.isValid(viewerId)
+        ? new mongoose.Types.ObjectId(viewerId)
+        : null
+
+    const videos = await Video.aggregate([
+        {
+            $match : {
+                _id : new mongoose.Types.ObjectId(videoId)
+            }
+        },
+        {
+            $lookup : {
+                from : "users",
+                localField : "owner",
+                foreignField : "_id",
+                as : "owner",
+                pipeline : [
+                    {
+                        $lookup : {
+                            from : "subscriptions",
+                            localField : "_id",
+                            foreignField : "channel",
+                            as : "subscribers"
+                        }
+                    },
+                    {
+                        $addFields : {
+                            subscribersCount : { $size : "$subscribers" },
+                            isSubscribed : viewerObjectId
+                                ? { $in : [viewerObjectId, "$subscribers.subscriber"] }
+                                : false
+                        }
+                    },
+                    {
+                        $project : {
+                            fullName : 1,
+                            username : 1,
+                            avatar : 1,
+                            subscribersCount : 1,
+                            isSubscribed : 1
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            $lookup : {
+                from : "likes",
+                localField : "_id",
+                foreignField : "video",
+                as : "videoLikes"
+            }
+        },
+        {
+            $addFields : {
+                owner : { $first : "$owner" },
+                likes : { $size : "$videoLikes" },
+                isLiked : viewerObjectId
+                    ? { $in : [viewerObjectId, "$videoLikes.likedBy"] }
+                    : false
+            }
+        },
+        {
+            $addFields : {
+                isSubscribed : { $ifNull : ["$owner.isSubscribed", false] }
+            }
+        },
+        {
+            $project : {
+                videoLikes : 0
+            }
+        }
+    ])
+
+    if(!videos?.length) throw new ApiError(404,"Video not found")
+
+    return res.status(200).json(new ApiResponse(200,videos[0],"Video fetched successfully"))
  })
 
 const updateVideo =  asyncHandler(async(req,res)=>{

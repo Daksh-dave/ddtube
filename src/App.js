@@ -2,10 +2,21 @@ const express = require('express')
 const app = express()
 const cors = require('cors');
 const cookieParser = require('cookie-parser')
+const ApiError = require('./utils/ApiError')
+
+const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:5173")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean)
 
 // use for configure the middle ware
 app.use(cors({
-    origin : process.env.CORS_ORIGIN,
+    origin : (origin, callback) => {
+        if (!origin || allowedOrigins.includes("*") || allowedOrigins.includes(origin)) {
+            return callback(null, true)
+        }
+        return callback(new ApiError(403, `CORS blocked for origin: ${origin}`))
+    },
     credentials : true
 }))
 
@@ -47,4 +58,16 @@ const healthCheckRoutes = require("./routes/health.route")
 app.use("/api/v1/healthcheck",healthCheckRoutes)
 
 app.get('/',(req,res)=> res.send("Hello DD"))
+
+app.use((err, req, res, next) => {
+    const statusCode = err?.statusCode || (err?.name === "MulterError" ? 400 : 500)
+    const message = err?.message || "Internal Server Error"
+    return res.status(statusCode).json({
+        success : false,
+        statusCode,
+        message,
+        errors : err?.errors || []
+    })
+})
+
 module.exports = app

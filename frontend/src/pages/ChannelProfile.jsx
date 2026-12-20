@@ -1,12 +1,18 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useParams } from 'react-router-dom'
-import { Users, Video, Bell } from 'lucide-react'
-import VideoCard, { formatViews } from '../components/VideoCard'
+import { Users, Video, Bell, Check } from 'lucide-react'
+import VideoCard from '../components/VideoCard'
 import TweetCard from '../components/TweetCard'
 import ScrollReveal from '../components/ScrollReveal'
 import { MOCK_VIDEOS, MOCK_TWEETS } from '../data/mockData'
 import api from '../api/axios'
 import { useAuth } from '../context/AuthContext'
+import {
+  formatSubscriberCount,
+  getDemoSubscriptionState,
+  isObjectId,
+  toggleChannelSubscription,
+} from '../utils/subscriptions'
 import toast from 'react-hot-toast'
 
 const ChannelProfile = () => {
@@ -45,10 +51,17 @@ const ChannelProfile = () => {
   const [channel, setChannel] = useState(fallbackChannel)
   const [loading, setLoading] = useState(false)
   const [subscribed, setSubscribed] = useState(false)
+  const [subscriberCount, setSubscriberCount] = useState(fallbackChannel.subscribersCount || 0)
+  const [subscribing, setSubscribing] = useState(false)
   const [activeTab, setActiveTab] = useState('videos')
 
   useEffect(() => {
     setChannel(fallbackChannel)
+    const demoKey = fallbackChannel.username || fallbackChannel._id
+    const demoState = getDemoSubscriptionState(demoKey, fallbackChannel.subscribersCount || 0)
+    setSubscribed(demoState.isSubscribed)
+    setSubscriberCount(demoState.subscribersCount)
+
     if (!isAuthenticated || !username) return
 
     setLoading(true)
@@ -57,12 +70,14 @@ const ChannelProfile = () => {
       .then((res) => {
         const data = res.data?.data || res.data
         if (data) {
+          const nextCount = Number(data.subscribersCount ?? 0)
           setChannel((prev) => ({
             ...prev,
             ...data,
-            subscribersCount: data.subscribersCount ?? prev.subscribersCount,
+            subscribersCount: nextCount,
           }))
           setSubscribed(Boolean(data.isSubscribed))
+          setSubscriberCount(nextCount)
         }
       })
       .catch(() => {})
@@ -74,15 +89,26 @@ const ChannelProfile = () => {
       toast.error('Please sign in to subscribe')
       return
     }
-    if (channel._id && /^[a-f\d]{24}$/i.test(channel._id)) {
-      try {
-        await api.patch(`/subscriptions/${channel._id}/togglesubscription`)
-      } catch {
-        // Ignore for mock channels
-      }
+    if (subscribing) return
+
+    const demoKey = channel.username || channel._id
+    setSubscribing(true)
+    try {
+      const next = await toggleChannelSubscription({
+        channelId: isObjectId(channel._id) ? channel._id : null,
+        demoKey,
+        currentlySubscribed: subscribed,
+        currentCount: subscriberCount,
+      })
+      setSubscribed(next.isSubscribed)
+      setSubscriberCount(next.subscribersCount)
+      setChannel((prev) => ({ ...prev, subscribersCount: next.subscribersCount }))
+      toast.success(next.isSubscribed ? 'Subscribed to channel' : 'Unsubscribed')
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Could not update subscription')
+    } finally {
+      setSubscribing(false)
     }
-    setSubscribed((s) => !s)
-    toast.success(subscribed ? 'Unsubscribed' : 'Subscribed to channel')
   }
 
   if (loading) {
@@ -121,7 +147,7 @@ const ChannelProfile = () => {
               {channel.fullName}
             </h1>
             <p className="text-[14px] text-[var(--fg-muted)] tabular-nums">
-              @{channel.username} · {formatViews(channel.subscribersCount || 0)} subscribers
+              @{channel.username} · {formatSubscriberCount(subscriberCount)} subscribers
             </p>
             {channel.description && (
               <p className="text-[14px] text-[var(--fg-muted)] max-w-[640px] mt-1.5 leading-relaxed">
@@ -133,9 +159,15 @@ const ChannelProfile = () => {
           <button
             type="button"
             onClick={handleSubscribe}
-            className={subscribed ? 'btn-studio-outline' : 'btn-studio'}
+            disabled={subscribing}
+            aria-pressed={subscribed}
+            className={
+              subscribed
+                ? 'btn-studio-outline !border-[var(--highlight-deep)] !bg-[var(--surface-sage)] !text-[var(--fg-strong)]'
+                : 'btn-studio'
+            }
           >
-            <Bell size={15} aria-hidden="true" />
+            {subscribed ? <Check size={15} aria-hidden="true" /> : <Bell size={15} aria-hidden="true" />}
             {subscribed ? 'Subscribed' : 'Subscribe'}
           </button>
         </div>
@@ -143,7 +175,7 @@ const ChannelProfile = () => {
         <div className="flex flex-wrap gap-6 mb-6 text-[14px] text-[var(--fg-muted)] tabular-nums">
           <div className="flex items-center gap-2">
             <Users size={16} className="text-[var(--highlight-deep)]" aria-hidden="true" />
-            <strong className="text-[var(--fg-strong)]">{formatViews(channel.subscribersCount || 0)}</strong>
+            <strong className="text-[var(--fg-strong)]">{formatSubscriberCount(subscriberCount)}</strong>
             <span>Subscribers</span>
           </div>
           <div className="flex items-center gap-2">

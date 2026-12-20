@@ -7,6 +7,12 @@ cloudinary.config({
     api_secret : process.env.CLOUDINARY_API_SECRET 
 })
 
+const removeLocalFile = (localFilePath) => {
+    if (localFilePath && fs.existsSync(localFilePath)) {
+        fs.unlinkSync(localFilePath)
+    }
+}
+
 const  uploadOnCloudinary = async (localFilePath) => {
      try {
       if(!localFilePath) return null
@@ -15,12 +21,12 @@ const  uploadOnCloudinary = async (localFilePath) => {
     })
     console.log('file is uploading Successful with url :  ' , response.url)
         
-    fs.unlinkSync(localFilePath)
+    removeLocalFile(localFilePath)
     return response;
 
 } catch (err){
     console.log("Error while file uploading : " , err);
-    fs.unlinkSync(localFilePath) // remove the locally saved file  
+    removeLocalFile(localFilePath) // remove the locally saved file  
     return null
   }
 }

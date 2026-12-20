@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useId, useCallback } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { ThumbsUp, Eye, Share2, Bell, MessageSquare, Send, Clock } from 'lucide-react'
+import { ThumbsUp, Eye, Share2, Bell, Check, MessageSquare, Send, Clock } from 'lucide-react'
 import { formatDuration, formatViews, timeAgo } from '../components/VideoCard'
 import ScrollReveal from '../components/ScrollReveal'
 import PlaybackControlsBar from '../components/PlaybackControlsBar'
@@ -8,6 +8,12 @@ import VideoStageOverlay from '../components/VideoStageOverlay'
 import { MOCK_VIDEOS, MOCK_COMMENTS } from '../data/mockData'
 import { useAuth } from '../context/AuthContext'
 import { usePlayback } from '../context/PlaybackContext'
+import {
+  formatSubscriberCount,
+  getDemoSubscriptionState,
+  isObjectId,
+  toggleChannelSubscription,
+} from '../utils/subscriptions'
 import {
   getAvailablePixelRates,
   getPixelRenderFilter,
@@ -43,6 +49,8 @@ const VideoPlayer = () => {
   const [loading, setLoading] = useState(false)
   const [liked, setLiked] = useState(false)
   const [subscribed, setSubscribed] = useState(false)
+  const [subscriberCount, setSubscriberCount] = useState(fallbackVideo.owner?.subscribersCount || 0)
+  const [subscribing, setSubscribing] = useState(false)
   const [likeCount, setLikeCount] = useState(fallbackVideo.likes || 0)
   const [comments, setComments] = useState(MOCK_COMMENTS)
   const [commentText, setCommentText] = useState('')
@@ -67,13 +75,21 @@ const VideoPlayer = () => {
     setVideo(fallbackVideo)
     setLikeCount(fallbackVideo.likes || 0)
     setLiked(false)
-    setSubscribed(false)
+    if (isObjectId(videoId)) {
+      setSubscribed(false)
+      setSubscriberCount(0)
+    } else {
+      const demoKey = fallbackVideo.owner?.username || fallbackVideo.owner?._id
+      const demoState = getDemoSubscriptionState(demoKey, fallbackVideo.owner?.subscribersCount || 0)
+      setSubscribed(demoState.isSubscribed)
+      setSubscriberCount(demoState.subscribersCount)
+    }
     setPlaying(false)
     setCurrentTime(0)
     setDuration(fallbackVideo.duration || 0)
     setBufferedEnd(0)
 
-    if (/^[a-f\d]{24}$/i.test(videoId)) {
+    if (isObjectId(videoId)) {
       setLoading(true)
       Promise.all([
         api.get(`/videos/${videoId}`),
@@ -85,6 +101,8 @@ const VideoPlayer = () => {
             setVideo(vData)
             setLiked(Boolean(vData.isLiked))
             setLikeCount(vData.likes || 0)
+            setSubscribed(Boolean(vData.isSubscribed ?? vData.owner?.isSubscribed))
+            setSubscriberCount(Number(vData.owner?.subscribersCount ?? 0))
           }
           const cDocs = commentsRes?.data?.data?.docs || commentsRes?.data?.data
           if (Array.isArray(cDocs)) {
@@ -116,16 +134,26 @@ const VideoPlayer = () => {
       toast.error('Sign in to subscribe to channels')
       return
     }
+    if (subscribing) return
+
     const channelId = video.owner?._id
-    if (channelId && /^[a-f\d]{24}$/i.test(channelId)) {
-      try {
-        await api.patch(`/subscriptions/${channelId}/togglesubscription`)
-      } catch {
-        // Ignore on demo IDs
-      }
+    const demoKey = video.owner?.username || channelId
+    setSubscribing(true)
+    try {
+      const next = await toggleChannelSubscription({
+        channelId,
+        demoKey,
+        currentlySubscribed: subscribed,
+        currentCount: subscriberCount,
+      })
+      setSubscribed(next.isSubscribed)
+      setSubscriberCount(next.subscribersCount)
+      toast.success(next.isSubscribed ? 'Subscribed to channel' : 'Unsubscribed')
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Could not update subscription')
+    } finally {
+      setSubscribing(false)
     }
-    setSubscribed((s) => !s)
-    toast.success(subscribed ? 'Unsubscribed' : 'Subscribed to channel')
   }
 
   const handleAddComment = async (e) => {
@@ -563,7 +591,7 @@ const VideoPlayer = () => {
                     {video.owner?.fullName || 'Creator'}
                   </p>
                   <p className="text-[13px] text-[var(--fg-muted)] truncate tabular-nums">
-                    @{video.owner?.username} · {formatViews(video.owner?.subscribersCount || 0)} subscribers
+                    @{video.owner?.username} · {formatSubscriberCount(subscriberCount)} subscribers
                   </p>
                 </div>
               </Link>
@@ -571,9 +599,15 @@ const VideoPlayer = () => {
               <button
                 type="button"
                 onClick={handleSubscribe}
-                className={subscribed ? 'btn-studio-outline !py-2 !px-5 text-[13px]' : 'btn-studio !py-2 !px-5 text-[13px]'}
+                disabled={subscribing}
+                aria-pressed={subscribed}
+                className={
+                  subscribed
+                    ? 'btn-studio-outline !py-2 !px-5 text-[13px] !border-[var(--highlight-deep)] !bg-[var(--surface-sage)] !text-[var(--fg-strong)]'
+                    : 'btn-studio !py-2 !px-5 text-[13px]'
+                }
               >
-                <Bell size={14} aria-hidden="true" />
+                {subscribed ? <Check size={14} aria-hidden="true" /> : <Bell size={14} aria-hidden="true" />}
                 {subscribed ? 'Subscribed' : 'Subscribe'}
               </button>
             </div>

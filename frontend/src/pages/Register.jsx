@@ -66,9 +66,10 @@ const Register = () => {
         navigate('/login')
       }
     } catch (err) {
-      const msg =
-        err?.response?.data?.message ||
-        'Registration failed. Check your details and try again.'
+      const msg = !err?.response
+        ? 'Cannot reach the backend server. Ensure the API is running on port 9000.'
+        : err.response.data?.message ||
+          'Registration failed. Check your details and try again.'
       toast.error(msg)
     } finally {
       setLoading(false)
